@@ -37,6 +37,7 @@ Every node runs inside a single `graph_run` trace span when tracing is configure
 | `app/adapters/` | Python | Concrete implementations of the core ports (Ollama/Groq LLM, Ollama embeddings, pgvector retrieval, Postgres audit log), plus the retry decorators that wrap the LLM and embedding ports ([ADR-0008](adr/0008-resilience-recursion-limit-deadlines-retry-classification.md)) |
 | `app/core/` | Python | Domain contracts (Pydantic schemas) and ports (Protocols) — no infrastructure dependency |
 | `app/evaluation/` | Python | The evaluation harness: a versioned question dataset, a runner, groundedness/keyword grading |
+| `app/call_limits.py` | Python | Per-phase HTTP timeouts, per-call deadlines, and the retrieval connection's `statement_timeout`, shared by every entry point ([ADR-0008](adr/0008-resilience-recursion-limit-deadlines-retry-classification.md)) |
 | `app/main.py` | Python | Runtime entry point — ask a question, resume a paused human-review thread |
 | `app/evaluate.py` | Python | Runtime entry point — run the evaluation dataset against the real graph |
 | `services/ingestion/` | Go | Fetches, hashes, and versions source documents (DOU, Planalto, Receita Federal) into `source_documents`. Runs offline, as a CLI — not called live by the Python graph ([ADR-0001](adr/0001-langgraph-orchestration-for-multi-step-tax-research.md#why-ingestion-is-a-separate-go-service-not-a-python-module)) |

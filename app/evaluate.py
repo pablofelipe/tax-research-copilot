@@ -2,7 +2,6 @@ import argparse
 import sys
 
 import httpx
-import psycopg
 from langgraph.checkpoint.postgres import PostgresSaver
 
 from app.adapters.ollama_client import OllamaClient
@@ -10,6 +9,7 @@ from app.adapters.ollama_embedding_client import OllamaEmbeddingClient
 from app.adapters.pgvector_chunk_repository import PgVectorChunkRepository
 from app.adapters.pgvector_retrieval_adapter import PgVectorRetrievalAdapter
 from app.adapters.retry import RetryingEmbedding, RetryingLLM
+from app.call_limits import OLLAMA_EMBED, OLLAMA_GENERATE, connect_for_retrieval
 from app.evaluation.dataset import load_dataset
 from app.evaluation.harness import run_suite
 from app.evaluation.langgraph_runner import LangGraphRunner
@@ -36,11 +36,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.limit is not None:
         cases = cases[: args.limit]
 
-    ollama_http = httpx.Client(base_url=args.ollama_url, timeout=600.0)
-    llm = RetryingLLM(OllamaClient(model=LLM_MODEL, client=ollama_http))
-    embedding = RetryingEmbedding(OllamaEmbeddingClient(model=EMBEDDING_MODEL, client=ollama_http))
+    # Separate clients: generation and embedding have different read timeouts.
+    llm_http = httpx.Client(base_url=args.ollama_url, timeout=OLLAMA_GENERATE.http_timeout())
+    llm = RetryingLLM(
+        OllamaClient(model=LLM_MODEL, client=llm_http), deadline=OLLAMA_GENERATE.deadline
+    )
+    embedding_http = httpx.Client(base_url=args.ollama_url, timeout=OLLAMA_EMBED.http_timeout())
+    embedding = RetryingEmbedding(
+        OllamaEmbeddingClient(model=EMBEDDING_MODEL, client=embedding_http),
+        deadline=OLLAMA_EMBED.deadline,
+    )
 
-    conn = psycopg.connect(args.database_url, autocommit=True)
+    conn = connect_for_retrieval(args.database_url)
     chunk_repository = PgVectorChunkRepository(conn)
     retrieval = PgVectorRetrievalAdapter(embedding=embedding, chunk_repository=chunk_repository)
 

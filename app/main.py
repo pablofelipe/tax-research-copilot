@@ -15,6 +15,7 @@ from app.adapters.pgvector_chunk_repository import PgVectorChunkRepository
 from app.adapters.pgvector_retrieval_adapter import PgVectorRetrievalAdapter
 from app.adapters.postgres_audit_repository import PostgresAuditRepository
 from app.adapters.retry import RetryingEmbedding, RetryingLLM
+from app.call_limits import OLLAMA_EMBED, OLLAMA_GENERATE, connect_for_retrieval
 from app.graph.audit import build_audit_record
 from app.graph.build import build_graph
 from app.observability.tracing import DEFAULT_OTLP_ENDPOINT, configure_tracing
@@ -28,11 +29,18 @@ _tracer = trace.get_tracer("tax_research_copilot.main")
 
 
 def _build_compiled_graph(database_url: str, ollama_url: str, checkpointer):
-    ollama_http = httpx.Client(base_url=ollama_url, timeout=600.0)
-    llm = RetryingLLM(OllamaClient(model=LLM_MODEL, client=ollama_http))
-    embedding = RetryingEmbedding(OllamaEmbeddingClient(model=EMBEDDING_MODEL, client=ollama_http))
+    # Separate clients: generation and embedding have different read timeouts.
+    llm_http = httpx.Client(base_url=ollama_url, timeout=OLLAMA_GENERATE.http_timeout())
+    llm = RetryingLLM(
+        OllamaClient(model=LLM_MODEL, client=llm_http), deadline=OLLAMA_GENERATE.deadline
+    )
+    embedding_http = httpx.Client(base_url=ollama_url, timeout=OLLAMA_EMBED.http_timeout())
+    embedding = RetryingEmbedding(
+        OllamaEmbeddingClient(model=EMBEDDING_MODEL, client=embedding_http),
+        deadline=OLLAMA_EMBED.deadline,
+    )
 
-    conn = psycopg.connect(database_url, autocommit=True)
+    conn = connect_for_retrieval(database_url)
     chunk_repository = PgVectorChunkRepository(conn)
     retrieval = PgVectorRetrievalAdapter(embedding=embedding, chunk_repository=chunk_repository)
 

@@ -13,6 +13,12 @@ from app.adapters.pgvector_retrieval_adapter import PgVectorRetrievalAdapter
 from app.adapters.postgres_audit_repository import PostgresAuditRepository
 from app.adapters.retry import RetryingEmbedding, RetryingLLM
 from app.api import create_app
+from app.call_limits import (
+    GROQ_GENERATE,
+    OLLAMA_EMBED,
+    OLLAMA_GENERATE,
+    connect_for_retrieval,
+)
 from app.graph.build import build_graph
 from app.observability.tracing import DEFAULT_OTLP_ENDPOINT, configure_tracing
 
@@ -36,17 +42,22 @@ def _build_llm():
         api_key = os.environ["GROQ_API_KEY"]
         groq_http = httpx.Client(
             base_url=os.environ.get("GROQ_URL", DEFAULT_GROQ_URL),
-            timeout=60.0,
+            timeout=GROQ_GENERATE.http_timeout(),
             headers={"Authorization": f"Bearer {api_key}"},
         )
         return RetryingLLM(
-            GroqClient(model=os.environ.get("GROQ_MODEL", GROQ_MODEL), client=groq_http)
+            GroqClient(model=os.environ.get("GROQ_MODEL", GROQ_MODEL), client=groq_http),
+            deadline=GROQ_GENERATE.deadline,
         )
     if provider == "ollama":
         ollama_http = httpx.Client(
-            base_url=os.environ.get("OLLAMA_URL", DEFAULT_OLLAMA_URL), timeout=600.0
+            base_url=os.environ.get("OLLAMA_URL", DEFAULT_OLLAMA_URL),
+            timeout=OLLAMA_GENERATE.http_timeout(),
         )
-        return RetryingLLM(OllamaClient(model=LLM_MODEL, client=ollama_http))
+        return RetryingLLM(
+            OllamaClient(model=LLM_MODEL, client=ollama_http),
+            deadline=OLLAMA_GENERATE.deadline,
+        )
     raise ValueError(f"unknown LLM_PROVIDER: {provider!r}")
 
 
@@ -58,12 +69,13 @@ def main() -> None:
     configure_tracing("tax-research-copilot-api", otlp_endpoint)
 
     llm = _build_llm()
-    embedding_http = httpx.Client(base_url=ollama_url, timeout=600.0)
+    embedding_http = httpx.Client(base_url=ollama_url, timeout=OLLAMA_EMBED.http_timeout())
     embedding = RetryingEmbedding(
-        OllamaEmbeddingClient(model=EMBEDDING_MODEL, client=embedding_http)
+        OllamaEmbeddingClient(model=EMBEDDING_MODEL, client=embedding_http),
+        deadline=OLLAMA_EMBED.deadline,
     )
 
-    conn = psycopg.connect(database_url, autocommit=True)
+    conn = connect_for_retrieval(database_url)
     chunk_repository = PgVectorChunkRepository(conn)
     retrieval = PgVectorRetrievalAdapter(embedding=embedding, chunk_repository=chunk_repository)
     audit_repository = PostgresAuditRepository(psycopg.connect(database_url, autocommit=True))

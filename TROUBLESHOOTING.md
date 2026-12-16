@@ -58,7 +58,7 @@ docker exec tax-research-copilot-ollama-1 ollama pull nomic-embed-text
 
 **Cause**: Llama 3.1 8B on CPU-only inference (no GPU passthrough — see [ADR-0001](docs/adr/0001-langgraph-orchestration-for-multi-step-tax-research.md), LLM Provider amendment) can take minutes per call, especially with a large retrieved context. The default `httpx.Client` timeout is too short for this.
 
-**Fix**: this project's `OllamaClient`/`OllamaEmbeddingClient` are already configured with a 600-second timeout in `app/main.py` and `app/evaluate.py`. If you see this error, check that you're using those entry points (not a custom script with a shorter default timeout), and budget real wall-clock time — a single question can take on the order of 10 minutes end to end.
+**Fix**: the entry points (`app/main.py`, `app/evaluate.py`, `app/api_main.py`) take their timeouts from `app/call_limits.py`: a 600-second read timeout for Ollama generation and 60 seconds for embeddings, with a 5-second connect timeout so a stopped Ollama fails fast. A read timeout is retried as a transient failure; if retries outlast the call's deadline (900 s for generation, 120 s for embeddings — see [ADR-0008](docs/adr/0008-resilience-recursion-limit-deadlines-retry-classification.md)), the run fails with `ProviderUnavailableError` instead. If you see this, check that you're using those entry points (not a custom script with a shorter default timeout), and budget real wall-clock time — a single question can take on the order of 10 minutes end to end.
 
 ## The evaluation suite (`app.evaluate`) is too slow to run in full
 
