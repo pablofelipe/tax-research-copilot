@@ -6,6 +6,7 @@ from typing import Protocol
 import httpx
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
+from langgraph.errors import GraphRecursionError
 from pydantic import BaseModel
 
 from app.core.ports import AuditRepository
@@ -66,6 +67,13 @@ def create_app(graph: CompiledGraph, audit_repository: AuditRepository) -> FastA
             return JSONResponse(
                 status_code=503,
                 content={"detail": f"the LLM provider is unavailable: {exc}"},
+            )
+        except GraphRecursionError as exc:
+            # Exceeding the step limit means the graph's own definition is
+            # wrong (ADR-0008), not that an upstream dependency failed.
+            return JSONResponse(
+                status_code=500,
+                content={"detail": f"the graph exceeded its step limit: {exc}"},
             )
 
         if "__interrupt__" in result:

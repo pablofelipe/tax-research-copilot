@@ -2,6 +2,7 @@ from datetime import date, datetime, timezone
 
 import httpx
 from fastapi.testclient import TestClient
+from langgraph.errors import GraphRecursionError
 
 from app.api import create_app
 from app.core.schemas import SubAnswer, SourceCitation, TaxResearchResponse
@@ -142,6 +143,17 @@ def test_ask_returns_a_json_error_when_the_llm_provider_is_rate_limited():
     assert result.status_code == 503
     assert result.headers["content-type"].startswith("application/json")
     assert "detail" in result.json()
+
+
+def test_ask_returns_a_json_error_when_the_graph_exceeds_its_step_limit():
+    graph = RaisingGraph(GraphRecursionError("Recursion limit of 10 reached"))
+    client = TestClient(create_app(graph, FakeAuditRepository()))
+
+    result = client.post("/ask", json={"query": "pergunta"})
+
+    assert result.status_code == 500
+    assert result.headers["content-type"].startswith("application/json")
+    assert "step limit" in result.json()["detail"]
 
 
 def test_root_serves_the_html_form():

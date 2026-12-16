@@ -18,6 +18,12 @@ from app.graph.state import GraphState
 
 _tracer = trace.get_tracer("tax_research_copilot.graph")
 
+# Longest path is 7 nodes (guardrail -> plan -> research -> critique ->
+# evaluate -> human_review -> report); a paused run spends 6 steps before the
+# interrupt and 2 on resume. The margin is deliberately small: adding a node
+# or a cycle must mean revisiting this value (ADR-0008).
+MAX_GRAPH_STEPS = 10
+
 
 def _traced(name: str, node: Callable[[GraphState], dict]) -> Callable[[GraphState], dict]:
     """Wraps a node function in its own span, named after the node. A
@@ -136,4 +142,8 @@ def build_graph(
     graph.add_edge("human_review", "report")
     graph.add_edge("report", END)
 
-    return graph.compile(checkpointer=checkpointer)
+    # Bound once here rather than at each invoke() site, so every caller
+    # (API, CLI, evaluation runner) inherits the same limit.
+    return graph.compile(checkpointer=checkpointer).with_config(
+        recursion_limit=MAX_GRAPH_STEPS
+    )

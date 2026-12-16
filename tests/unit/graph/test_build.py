@@ -1,6 +1,9 @@
+import pytest
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 
+import app.graph.build as graph_build
 from app.core.schemas import SourceCitation
 from app.graph.build import build_graph
 
@@ -110,3 +113,33 @@ def test_graph_rejects_an_out_of_scope_query_without_calling_llm_or_retrieval():
 
     assert result["response"].query == "Qual a capital da Franca?"
     assert "escopo" in result["response"].message.lower()
+
+
+def _low_confidence_llm() -> FakeSequentialLLM:
+    return FakeSequentialLLM(
+        [
+            '["Quando o CBS entra em vigor?"]',
+            '{"answer": "A partir de 2026, de forma escalonada.", "confidence": 0.5}',
+            "[]",
+        ]
+    )
+
+
+def test_longest_path_fits_within_the_step_limit_on_each_invoke():
+    graph = build_graph(_low_confidence_llm(), FakeRetrieval(_citation()), checkpointer=InMemorySaver())
+    config = _config("t-longest")
+
+    steps_until_pause = len(
+        list(graph.stream({"query": "Quando o CBS entra em vigor?"}, config=config))
+    )
+    steps_on_resume = len(list(graph.stream(Command(resume="approved"), config=config)))
+
+    assert max(steps_until_pause, steps_on_resume) <= graph_build.MAX_GRAPH_STEPS
+
+
+def test_graph_aborts_a_run_whose_path_exceeds_the_step_limit(monkeypatch):
+    monkeypatch.setattr(graph_build, "MAX_GRAPH_STEPS", 3)
+    graph = build_graph(_low_confidence_llm(), FakeRetrieval(_citation()), checkpointer=InMemorySaver())
+
+    with pytest.raises(GraphRecursionError):
+        graph.invoke({"query": "Quando o CBS entra em vigor?"}, config=_config("t-limit"))
