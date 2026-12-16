@@ -53,8 +53,12 @@ class _Retrier:
     """The single retry loop shared by every retrying port decorator.
 
     Backoff is exponential with full jitter; a provider's Retry-After, when
-    present, takes precedence. Sleep and jitter are injected so the loop is
-    unit-tested deterministically, without real waiting.
+    present, takes precedence. An optional deadline bounds the whole call,
+    attempts and waits together: a wait that would pass it fails the call
+    before sleeping. The deadline is only checked between attempts, so a
+    single attempt can overrun it by at most its own httpx timeout. Clock,
+    sleep and jitter are injected so the loop is unit-tested
+    deterministically, without real waiting.
     """
 
     def __init__(
@@ -65,7 +69,11 @@ class _Retrier:
         max_attempts: int,
         base_delay: float,
         max_delay: float,
+        clock: Callable[[], float],
+        deadline: float | None,
     ):
+        self._clock = clock
+        self._deadline = deadline
         self._sleep = sleep
         self._jitter = jitter
         self._max_attempts = max_attempts
@@ -73,6 +81,7 @@ class _Retrier:
         self._max_delay = max_delay
 
     def call(self, operation: Callable[[], T]) -> T:
+        started_at = self._clock()
         attempt = 1
         while True:
             try:
@@ -89,6 +98,13 @@ class _Retrier:
                     ) from exc
 
                 delay = self._delay_for(exc, attempt)
+                if self._would_pass_deadline(started_at, delay):
+                    # Sleeping only to fail afterwards wastes the caller's
+                    # time; give up now (ADR-0008).
+                    raise ProviderUnavailableError(
+                        f"next retry in {delay:.1f}s would pass the "
+                        f"{self._deadline:.0f}s deadline: {exc}"
+                    ) from exc
                 trace.get_current_span().add_event(
                     "retry",
                     {
@@ -100,6 +116,11 @@ class _Retrier:
                 )
                 self._sleep(delay)
                 attempt += 1
+
+    def _would_pass_deadline(self, started_at: float, delay: float) -> bool:
+        if self._deadline is None:
+            return False
+        return self._clock() - started_at + delay > self._deadline
 
     def _delay_for(self, exc: BaseException, attempt: int) -> float:
         retry_after = _retry_after_seconds(exc)
@@ -123,6 +144,8 @@ class RetryingLLM:
         max_attempts: int = 4,
         base_delay: float = 1.0,
         max_delay: float = 30.0,
+        clock: Callable[[], float] = time.monotonic,
+        deadline: float | None = None,
     ):
         self._inner = inner
         self._retrier = _Retrier(
@@ -131,10 +154,14 @@ class RetryingLLM:
             max_attempts=max_attempts,
             base_delay=base_delay,
             max_delay=max_delay,
+            clock=clock,
+            deadline=deadline,
         )
 
     def generate(self, system_instruction: str, prompt: str) -> str:
-        return self._retrier.call(lambda: self._inner.generate(system_instruction, prompt))
+        return self._retrier.call(
+            lambda: self._inner.generate(system_instruction, prompt)
+        )
 
 
 class RetryingEmbedding:
@@ -149,6 +176,8 @@ class RetryingEmbedding:
         max_attempts: int = 4,
         base_delay: float = 1.0,
         max_delay: float = 30.0,
+        clock: Callable[[], float] = time.monotonic,
+        deadline: float | None = None,
     ):
         self._inner = inner
         self._retrier = _Retrier(
@@ -157,6 +186,8 @@ class RetryingEmbedding:
             max_attempts=max_attempts,
             base_delay=base_delay,
             max_delay=max_delay,
+            clock=clock,
+            deadline=deadline,
         )
 
     def embed(self, text: str) -> list[float]:

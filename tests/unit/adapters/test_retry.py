@@ -12,7 +12,9 @@ _REQUEST = httpx.Request("POST", "https://provider.local/endpoint")
 
 def _status_error(status: int, headers: dict | None = None) -> httpx.HTTPStatusError:
     response = httpx.Response(status, headers=headers, request=_REQUEST)
-    return httpx.HTTPStatusError(f"status {status}", request=_REQUEST, response=response)
+    return httpx.HTTPStatusError(
+        f"status {status}", request=_REQUEST, response=response
+    )
 
 
 class ScriptedLLM:
@@ -85,7 +87,9 @@ def test_returns_the_inner_result_without_sleeping_when_the_first_call_succeeds(
 
 
 def test_retries_a_transient_failure_and_returns_the_eventual_result():
-    inner = ScriptedLLM([_status_error(503), httpx.ConnectError("down", request=_REQUEST), "ok"])
+    inner = ScriptedLLM(
+        [_status_error(503), httpx.ConnectError("down", request=_REQUEST), "ok"]
+    )
     llm = _retrying(inner, [])
 
     assert (llm.generate("sys", "prompt"), inner.calls) == ("ok", 3)
@@ -93,7 +97,9 @@ def test_retries_a_transient_failure_and_returns_the_eventual_result():
 
 def test_waits_for_retry_after_instead_of_the_computed_backoff():
     slept: list[float] = []
-    llm = _retrying(ScriptedLLM([_status_error(429, {"retry-after": "7"}), "ok"]), slept)
+    llm = _retrying(
+        ScriptedLLM([_status_error(429, {"retry-after": "7"}), "ok"]), slept
+    )
 
     llm.generate("sys", "prompt")
 
@@ -102,7 +108,9 @@ def test_waits_for_retry_after_instead_of_the_computed_backoff():
 
 def test_backs_off_exponentially_when_the_provider_sends_no_retry_after():
     slept: list[float] = []
-    inner = ScriptedLLM([_status_error(503), _status_error(503), _status_error(503), "ok"])
+    inner = ScriptedLLM(
+        [_status_error(503), _status_error(503), _status_error(503), "ok"]
+    )
     llm = _retrying(inner, slept)
 
     llm.generate("sys", "prompt")
@@ -112,7 +120,9 @@ def test_backs_off_exponentially_when_the_provider_sends_no_retry_after():
 
 def test_caps_the_backoff_at_the_maximum_delay():
     slept: list[float] = []
-    inner = ScriptedLLM([_status_error(503), _status_error(503), _status_error(503), "ok"])
+    inner = ScriptedLLM(
+        [_status_error(503), _status_error(503), _status_error(503), "ok"]
+    )
     llm = _retrying(inner, slept, max_delay=1.5)
 
     llm.generate("sys", "prompt")
@@ -191,8 +201,113 @@ def test_embedding_retries_a_transient_failure_and_returns_the_eventual_result()
 
 def test_embedding_raises_provider_rejected_on_a_permanent_failure():
     embedding = RetryingEmbedding(
-        ScriptedEmbedding([_status_error(404)]), sleep=lambda _: None, jitter=_upper_bound
+        ScriptedEmbedding([_status_error(404)]),
+        sleep=lambda _: None,
+        jitter=_upper_bound,
     )
 
     with pytest.raises(ProviderRejectedError):
+        embedding.embed("texto")
+
+
+class FakeClock:
+    """A monotonic clock that only moves when a test (or a fake sleep) moves it."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class SlowScriptedLLM(ScriptedLLM):
+    """A ScriptedLLM whose every attempt costs `seconds_per_call` on the fake clock."""
+
+    def __init__(self, outcomes: list, clock: FakeClock, seconds_per_call: float):
+        super().__init__(outcomes)
+        self._clock = clock
+        self._seconds_per_call = seconds_per_call
+
+    def generate(self, system_instruction: str, prompt: str) -> str:
+        self._clock.now += self._seconds_per_call
+        return super().generate(system_instruction, prompt)
+
+
+def _with_deadline(
+    inner, clock: FakeClock, slept: list[float], deadline: float
+) -> RetryingLLM:
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock.sleep(seconds)
+
+    return RetryingLLM(
+        inner, sleep=sleep, jitter=_upper_bound, clock=clock, deadline=deadline
+    )
+
+
+def test_fails_without_sleeping_when_retry_after_would_pass_the_deadline():
+    clock = FakeClock()
+    slept: list[float] = []
+    inner = ScriptedLLM([_status_error(429, {"retry-after": "30"}), "never reached"])
+    llm = _with_deadline(inner, clock, slept, deadline=10.0)
+
+    with pytest.raises(ProviderUnavailableError):
+        llm.generate("sys", "prompt")
+
+    assert (inner.calls, slept) == (1, [])
+
+
+def test_retries_when_the_wait_fits_within_the_deadline():
+    clock = FakeClock()
+    slept: list[float] = []
+    inner = ScriptedLLM([_status_error(429, {"retry-after": "5"}), "ok"])
+    llm = _with_deadline(inner, clock, slept, deadline=10.0)
+
+    assert (llm.generate("sys", "prompt"), slept) == ("ok", [5.0])
+
+
+def test_counts_time_spent_on_failed_attempts_against_the_deadline():
+    clock = FakeClock()
+    slept: list[float] = []
+    inner = SlowScriptedLLM(
+        [_status_error(503), "never reached"], clock, seconds_per_call=9.5
+    )
+    llm = _with_deadline(inner, clock, slept, deadline=10.0)
+
+    with pytest.raises(ProviderUnavailableError):
+        llm.generate("sys", "prompt")
+
+    assert (inner.calls, slept) == (1, [])
+
+
+def test_the_deadline_starts_fresh_for_each_call():
+    clock = FakeClock()
+    slept: list[float] = []
+    inner = ScriptedLLM(
+        [
+            _status_error(429, {"retry-after": "6"}),
+            "first",
+            _status_error(429, {"retry-after": "6"}),
+            "second",
+        ]
+    )
+    llm = _with_deadline(inner, clock, slept, deadline=10.0)
+
+    assert (llm.generate("sys", "a"), llm.generate("sys", "b")) == ("first", "second")
+
+
+def test_embedding_honors_the_deadline_too():
+    clock = FakeClock()
+    embedding = RetryingEmbedding(
+        ScriptedEmbedding([_status_error(429, {"retry-after": "30"}), [0.1]]),
+        sleep=clock.sleep,
+        jitter=_upper_bound,
+        clock=clock,
+        deadline=10.0,
+    )
+
+    with pytest.raises(ProviderUnavailableError):
         embedding.embed("texto")
