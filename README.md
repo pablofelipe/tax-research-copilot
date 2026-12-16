@@ -27,6 +27,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full diagram and comp
 - [ADR-0006](docs/adr/0006-ci-scope.md) — what runs in CI, and why the real evaluation harness doesn't.
 - [ADR-0007](docs/adr/0007-hosted-demo-deployment.md) — hosting target, HTTP entry point, hosted LLM provider, and access control for the live demo.
 - [ADR-0008](docs/adr/0008-resilience-recursion-limit-deadlines-retry-classification.md) — the graph's explicit step limit, per-call deadlines for LLM and retrieval calls, and which failures are retried versus surfaced immediately.
+- [ADR-0009](docs/adr/0009-critic-malformed-output-reprompt-then-discard.md) — how the Critic handles malformed conflict groups: one re-prompt with the validation errors, then a visible discard that forces human review.
 
 ## Getting started
 
