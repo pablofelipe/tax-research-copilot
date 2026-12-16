@@ -9,6 +9,7 @@ from app.adapters.ollama_client import OllamaClient
 from app.adapters.ollama_embedding_client import OllamaEmbeddingClient
 from app.adapters.pgvector_chunk_repository import PgVectorChunkRepository
 from app.adapters.pgvector_retrieval_adapter import PgVectorRetrievalAdapter
+from app.adapters.retry import RetryingEmbedding, RetryingLLM
 from app.evaluation.dataset import load_dataset
 from app.evaluation.harness import run_suite
 from app.evaluation.langgraph_runner import LangGraphRunner
@@ -36,8 +37,8 @@ def main(argv: list[str] | None = None) -> int:
         cases = cases[: args.limit]
 
     ollama_http = httpx.Client(base_url=args.ollama_url, timeout=600.0)
-    llm = OllamaClient(model=LLM_MODEL, client=ollama_http)
-    embedding = OllamaEmbeddingClient(model=EMBEDDING_MODEL, client=ollama_http)
+    llm = RetryingLLM(OllamaClient(model=LLM_MODEL, client=ollama_http))
+    embedding = RetryingEmbedding(OllamaEmbeddingClient(model=EMBEDDING_MODEL, client=ollama_http))
 
     conn = psycopg.connect(args.database_url, autocommit=True)
     chunk_repository = PgVectorChunkRepository(conn)

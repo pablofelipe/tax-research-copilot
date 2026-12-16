@@ -11,6 +11,7 @@ from app.adapters.ollama_embedding_client import OllamaEmbeddingClient
 from app.adapters.pgvector_chunk_repository import PgVectorChunkRepository
 from app.adapters.pgvector_retrieval_adapter import PgVectorRetrievalAdapter
 from app.adapters.postgres_audit_repository import PostgresAuditRepository
+from app.adapters.retry import RetryingEmbedding, RetryingLLM
 from app.api import create_app
 from app.graph.build import build_graph
 from app.observability.tracing import DEFAULT_OTLP_ENDPOINT, configure_tracing
@@ -38,12 +39,14 @@ def _build_llm():
             timeout=60.0,
             headers={"Authorization": f"Bearer {api_key}"},
         )
-        return GroqClient(model=os.environ.get("GROQ_MODEL", GROQ_MODEL), client=groq_http)
+        return RetryingLLM(
+            GroqClient(model=os.environ.get("GROQ_MODEL", GROQ_MODEL), client=groq_http)
+        )
     if provider == "ollama":
         ollama_http = httpx.Client(
             base_url=os.environ.get("OLLAMA_URL", DEFAULT_OLLAMA_URL), timeout=600.0
         )
-        return OllamaClient(model=LLM_MODEL, client=ollama_http)
+        return RetryingLLM(OllamaClient(model=LLM_MODEL, client=ollama_http))
     raise ValueError(f"unknown LLM_PROVIDER: {provider!r}")
 
 
@@ -56,7 +59,9 @@ def main() -> None:
 
     llm = _build_llm()
     embedding_http = httpx.Client(base_url=ollama_url, timeout=600.0)
-    embedding = OllamaEmbeddingClient(model=EMBEDDING_MODEL, client=embedding_http)
+    embedding = RetryingEmbedding(
+        OllamaEmbeddingClient(model=EMBEDDING_MODEL, client=embedding_http)
+    )
 
     conn = psycopg.connect(database_url, autocommit=True)
     chunk_repository = PgVectorChunkRepository(conn)

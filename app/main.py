@@ -14,6 +14,7 @@ from app.adapters.ollama_embedding_client import OllamaEmbeddingClient
 from app.adapters.pgvector_chunk_repository import PgVectorChunkRepository
 from app.adapters.pgvector_retrieval_adapter import PgVectorRetrievalAdapter
 from app.adapters.postgres_audit_repository import PostgresAuditRepository
+from app.adapters.retry import RetryingEmbedding, RetryingLLM
 from app.graph.audit import build_audit_record
 from app.graph.build import build_graph
 from app.observability.tracing import DEFAULT_OTLP_ENDPOINT, configure_tracing
@@ -28,8 +29,8 @@ _tracer = trace.get_tracer("tax_research_copilot.main")
 
 def _build_compiled_graph(database_url: str, ollama_url: str, checkpointer):
     ollama_http = httpx.Client(base_url=ollama_url, timeout=600.0)
-    llm = OllamaClient(model=LLM_MODEL, client=ollama_http)
-    embedding = OllamaEmbeddingClient(model=EMBEDDING_MODEL, client=ollama_http)
+    llm = RetryingLLM(OllamaClient(model=LLM_MODEL, client=ollama_http))
+    embedding = RetryingEmbedding(OllamaEmbeddingClient(model=EMBEDDING_MODEL, client=ollama_http))
 
     conn = psycopg.connect(database_url, autocommit=True)
     chunk_repository = PgVectorChunkRepository(conn)

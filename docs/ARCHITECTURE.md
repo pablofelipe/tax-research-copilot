@@ -34,7 +34,7 @@ Every node runs inside a single `graph_run` trace span when tracing is configure
 | Component | Language | Responsibility |
 |---|---|---|
 | `app/graph/` | Python | The state graph above — LangGraph orchestration, checkpointed to PostgreSQL |
-| `app/adapters/` | Python | Concrete implementations of the core ports (Ollama LLM/embeddings, pgvector retrieval, Postgres audit log) |
+| `app/adapters/` | Python | Concrete implementations of the core ports (Ollama/Groq LLM, Ollama embeddings, pgvector retrieval, Postgres audit log), plus the retry decorators that wrap the LLM and embedding ports ([ADR-0008](adr/0008-resilience-recursion-limit-deadlines-retry-classification.md)) |
 | `app/core/` | Python | Domain contracts (Pydantic schemas) and ports (Protocols) — no infrastructure dependency |
 | `app/evaluation/` | Python | The evaluation harness: a versioned question dataset, a runner, groundedness/keyword grading |
 | `app/main.py` | Python | Runtime entry point — ask a question, resume a paused human-review thread |

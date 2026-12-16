@@ -3,12 +3,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
-import httpx
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
 from langgraph.errors import GraphRecursionError
 from pydantic import BaseModel
 
+from app.core.errors import ProviderRejectedError, ProviderUnavailableError
 from app.core.ports import AuditRepository
 from app.graph.audit import build_audit_record
 from app.graph.critic import CriticError
@@ -59,14 +59,19 @@ def create_app(graph: CompiledGraph, audit_repository: AuditRepository) -> FastA
             # JSON error instead of FastAPI's default plain-text 500 page,
             # which the demo page can't parse.
             return JSONResponse(status_code=502, content={"detail": str(exc)})
-        except httpx.HTTPStatusError as exc:
-            # GroqClient already retries a 429 against Retry-After; this is
-            # what escapes after exhausting those retries, or any other
-            # upstream LLM provider failure — same "don't leak a plain-text
-            # 500" reasoning as above.
+        except ProviderUnavailableError as exc:
+            # A transient upstream failure that outlasted the retry policy
+            # (ADR-0008): trying again later may well succeed.
             return JSONResponse(
                 status_code=503,
                 content={"detail": f"the LLM provider is unavailable: {exc}"},
+            )
+        except ProviderRejectedError as exc:
+            # A permanent upstream refusal (bad credentials, unknown model):
+            # retrying cannot fix it, so it is not reported as unavailability.
+            return JSONResponse(
+                status_code=502,
+                content={"detail": f"the LLM provider rejected the request: {exc}"},
             )
         except GraphRecursionError as exc:
             # Exceeding the step limit means the graph's own definition is

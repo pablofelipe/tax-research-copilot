@@ -6,6 +6,7 @@ import psycopg
 
 from app.adapters.ollama_embedding_client import OllamaEmbeddingClient
 from app.adapters.pgvector_chunk_repository import PgVectorChunkRepository
+from app.adapters.retry import RetryingEmbedding
 from app.core.indexing import Indexer
 
 DEFAULT_DATABASE_URL = "postgres://tax_research:tax_research@localhost:5432/tax_research"
@@ -40,7 +41,9 @@ def main(argv: list[str] | None = None) -> int:
     document_id, source_type, title, published_at, content_hash, full_text, url = row
 
     embedding_http = httpx.Client(base_url=args.ollama_url, timeout=600.0)
-    embedding = OllamaEmbeddingClient(model=EMBEDDING_MODEL, client=embedding_http)
+    embedding = RetryingEmbedding(
+        OllamaEmbeddingClient(model=EMBEDDING_MODEL, client=embedding_http)
+    )
     indexer = Indexer(embedding, PgVectorChunkRepository(conn))
 
     count = indexer.index_document(

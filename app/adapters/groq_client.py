@@ -1,6 +1,3 @@
-import time
-from typing import Callable
-
 import httpx
 
 
@@ -12,19 +9,15 @@ class GroqClient:
     injected (base_url/timeout/Authorization header are the caller's
     concern), so this adapter is testable with httpx.MockTransport, no real
     network call in unit tests.
+
+    Single attempt by design: retrying a 429 (honoring Retry-After) or any
+    other transient failure is RetryingLLM's job, not this adapter's
+    (ADR-0008).
     """
 
-    def __init__(
-        self,
-        model: str,
-        client: httpx.Client,
-        sleep: Callable[[float], None] = time.sleep,
-        max_retries: int = 3,
-    ):
+    def __init__(self, model: str, client: httpx.Client):
         self._model = model
         self._client = client
-        self._sleep = sleep
-        self._max_retries = max_retries
 
     def generate(self, system_instruction: str, prompt: str) -> str:
         payload = {
@@ -41,17 +34,6 @@ class GroqClient:
             "reasoning_effort": "low",
         }
 
-        attempt = 0
-        while True:
-            response = self._client.post("/openai/v1/chat/completions", json=payload)
-            if response.status_code == 429 and attempt < self._max_retries:
-                # The free tier's per-minute token budget is tight enough
-                # that a single graph run's several LLM calls can exhaust
-                # it; Retry-After tells us exactly how long the window
-                # takes to refill, so we wait that out instead of failing
-                # a run that would otherwise have succeeded moments later.
-                self._sleep(float(response.headers.get("retry-after", 5)))
-                attempt += 1
-                continue
-            response.raise_for_status()
-            return response.json()["choices"][0]["message"]["content"]
+        response = self._client.post("/openai/v1/chat/completions", json=payload)
+        response.raise_for_status()
+        return response.json()["choices"][0]["message"]["content"]

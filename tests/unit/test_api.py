@@ -1,10 +1,10 @@
 from datetime import date, datetime, timezone
 
-import httpx
 from fastapi.testclient import TestClient
 from langgraph.errors import GraphRecursionError
 
 from app.api import create_app
+from app.core.errors import ProviderRejectedError, ProviderUnavailableError
 from app.core.schemas import SubAnswer, SourceCitation, TaxResearchResponse
 from app.graph.critic import CriticError
 
@@ -132,17 +132,26 @@ def test_ask_returns_a_json_error_when_a_graph_node_raises_a_known_domain_error(
     assert "critic LLM response" in result.json()["detail"]
 
 
-def test_ask_returns_a_json_error_when_the_llm_provider_is_rate_limited():
-    request = httpx.Request("POST", "https://groq.local/openai/v1/chat/completions")
-    response = httpx.Response(429, request=request)
-    graph = RaisingGraph(httpx.HTTPStatusError("rate limited", request=request, response=response))
+def test_ask_returns_service_unavailable_when_the_llm_provider_keeps_failing_transiently():
+    graph = RaisingGraph(ProviderUnavailableError("still failing after 4 attempts: status 503"))
     client = TestClient(create_app(graph, FakeAuditRepository()))
 
     result = client.post("/ask", json={"query": "pergunta"})
 
     assert result.status_code == 503
     assert result.headers["content-type"].startswith("application/json")
-    assert "detail" in result.json()
+    assert "unavailable" in result.json()["detail"]
+
+
+def test_ask_returns_bad_gateway_when_the_llm_provider_rejects_the_request():
+    graph = RaisingGraph(ProviderRejectedError("status 401"))
+    client = TestClient(create_app(graph, FakeAuditRepository()))
+
+    result = client.post("/ask", json={"query": "pergunta"})
+
+    assert result.status_code == 502
+    assert result.headers["content-type"].startswith("application/json")
+    assert "rejected" in result.json()["detail"]
 
 
 def test_ask_returns_a_json_error_when_the_graph_exceeds_its_step_limit():
