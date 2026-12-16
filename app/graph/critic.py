@@ -31,6 +31,12 @@ class VerificationResult(NamedTuple):
     reason: str
 
 
+class ConflictDetection(NamedTuple):
+    disputes: list[DisputedPosition]
+    discards: list[CriticDiscard]
+    reprompted: bool
+
+
 class CriticError(Exception):
     """Raised when the LLM response cannot be parsed into a verdict."""
 
@@ -106,23 +112,44 @@ class Critic:
 
         return VerificationResult(supported=parsed["supported"], reason=parsed["reason"])
 
-    def detect_conflicts(self, sub_answers: list[SubAnswer]) -> list[DisputedPosition]:
+    def detect_conflicts(self, sub_answers: list[SubAnswer]) -> ConflictDetection:
+        """Re-prompts once with the validation errors, then keeps the valid
+        groups and reports the rest as discards instead of raising (ADR-0009):
+        sub-answers already exist at this point, so one bad group must not
+        throw away the run."""
         prompt = self._build_conflict_prompt(sub_answers)
-        response = self._llm.generate(_CONFLICT_SYSTEM_INSTRUCTION, prompt)
+        first = self._llm.generate(_CONFLICT_SYSTEM_INSTRUCTION, prompt)
+        disputes, rejections = self._parse_conflicts(first, sub_answers)
+        if not rejections:
+            return ConflictDetection(disputes, [], reprompted=False)
 
+        reprompt = self._build_conflict_reprompt(prompt, first, rejections)
+        second = self._llm.generate(_CONFLICT_SYSTEM_INSTRUCTION, reprompt)
+        disputes, discards = self._parse_conflicts(second, sub_answers)
+        return ConflictDetection(disputes, discards, reprompted=True)
+
+    @staticmethod
+    def _parse_conflicts(
+        response: str, sub_answers: list[SubAnswer]
+    ) -> tuple[list[DisputedPosition], list[CriticDiscard]]:
         try:
             parsed = json.loads(response)
-        except json.JSONDecodeError as exc:
-            raise CriticError(f"critic LLM response is not valid JSON: {response!r}") from exc
-
+        except json.JSONDecodeError:
+            return [], [CriticDiscard(topic=None, reason=f"response is not valid JSON: {response!r}")]
         if not isinstance(parsed, list):
-            raise CriticError(f"critic LLM response is not a JSON array: {response!r}")
+            return [], [CriticDiscard(topic=None, reason=f"response is not a JSON array: {response!r}")]
+        return validate_conflict_groups(parsed, sub_answers)
 
-        disputes, rejections = validate_conflict_groups(parsed, sub_answers)
-        if rejections:
-            raise CriticError(f"critic LLM conflict groups are invalid: {rejections!r}")
-
-        return disputes
+    @staticmethod
+    def _build_conflict_reprompt(
+        prompt: str, previous_response: str, rejections: list[CriticDiscard]
+    ) -> str:
+        problems = "\n".join(f"- {r.reason}" for r in rejections)
+        return (
+            f"{prompt}\n\nSua resposta anterior foi:\n{previous_response}\n\n"
+            f"Ela tem estes problemas:\n{problems}\n\n"
+            "Responda de novo com o array JSON completo e corrigido."
+        )
 
     @staticmethod
     def _build_verify_prompt(sub_answer: SubAnswer) -> str:

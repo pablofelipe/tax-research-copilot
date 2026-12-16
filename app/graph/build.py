@@ -8,7 +8,7 @@ from opentelemetry import trace
 
 from app.core.ports import LLMPort, RetrievalPort
 from app.core.schemas import CONFIDENCE_THRESHOLD
-from app.graph.critic import Critic
+from app.graph.critic import Critic, CriticError
 from app.graph.evaluator import EvaluationResult, Evaluator
 from app.graph.guardrail import Guardrail
 from app.graph.planner import Planner
@@ -73,8 +73,13 @@ def build_graph(
         return {"sub_answers": sub_answers}
 
     def critique_node(state: GraphState) -> dict:
-        disputed = critic.detect_conflicts(state["sub_answers"])
-        return {"disputed_positions": disputed}
+        detection = critic.detect_conflicts(state["sub_answers"])
+        # Until discards are carried in GraphState and force human review
+        # (ADR-0009), a run with discards is aborted rather than delivered
+        # with a silently incomplete conflict check.
+        if detection.discards:
+            raise CriticError(f"critic discarded conflict groups: {detection.discards!r}")
+        return {"disputed_positions": detection.disputes}
 
     def evaluate_node(state: GraphState) -> dict:
         result = evaluator.evaluate(state["sub_answers"], state["disputed_positions"])

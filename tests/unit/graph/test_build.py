@@ -6,6 +6,7 @@ from langgraph.types import Command
 import app.graph.build as graph_build
 from app.core.schemas import SourceCitation
 from app.graph.build import build_graph
+from app.graph.critic import CriticError
 
 
 class FakeSequentialLLM:
@@ -143,3 +144,19 @@ def test_graph_aborts_a_run_whose_path_exceeds_the_step_limit(monkeypatch):
 
     with pytest.raises(GraphRecursionError):
         graph.invoke({"query": "Quando o CBS entra em vigor?"}, config=_config("t-limit"))
+
+
+def test_graph_aborts_the_run_while_critic_discards_cannot_reach_human_review():
+    one_sided = '[{"topic": "um lado so", "indices": [0], "resolution_note": null}]'
+    llm = FakeSequentialLLM(
+        [
+            '["Quando o CBS entra em vigor?"]',
+            '{"answer": "A partir de 2026, de forma escalonada.", "confidence": 0.9}',
+            one_sided,
+            one_sided,
+        ]
+    )
+    graph = build_graph(llm, FakeRetrieval(_citation()), checkpointer=InMemorySaver())
+
+    with pytest.raises(CriticError):
+        graph.invoke({"query": "Quando o CBS entra em vigor?"}, config=_config("t-discard"))
