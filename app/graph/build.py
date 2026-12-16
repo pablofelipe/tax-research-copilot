@@ -8,7 +8,7 @@ from opentelemetry import trace
 
 from app.core.ports import LLMPort, RetrievalPort
 from app.core.schemas import CONFIDENCE_THRESHOLD
-from app.graph.critic import Critic, CriticError
+from app.graph.critic import Critic
 from app.graph.evaluator import EvaluationResult, Evaluator
 from app.graph.guardrail import Guardrail
 from app.graph.planner import Planner
@@ -74,15 +74,26 @@ def build_graph(
 
     def critique_node(state: GraphState) -> dict:
         detection = critic.detect_conflicts(state["sub_answers"])
-        # Until discards are carried in GraphState and force human review
-        # (ADR-0009), a run with discards is aborted rather than delivered
-        # with a silently incomplete conflict check.
-        if detection.discards:
-            raise CriticError(f"critic discarded conflict groups: {detection.discards!r}")
-        return {"disputed_positions": detection.disputes}
+        span = trace.get_current_span()
+        if detection.reprompted:
+            span.add_event("critic.reprompt")
+        for discard in detection.discards:
+            attributes = {"critic.reason": discard.reason}
+            if discard.topic is not None:
+                attributes = {"critic.topic": discard.topic, **attributes}
+            span.add_event("critic.discard", attributes)
+        return {
+            "disputed_positions": detection.disputes,
+            "critic_discards": detection.discards,
+            "critic_reprompted": detection.reprompted,
+        }
 
     def evaluate_node(state: GraphState) -> dict:
-        result = evaluator.evaluate(state["sub_answers"], state["disputed_positions"])
+        result = evaluator.evaluate(
+            state["sub_answers"],
+            state["disputed_positions"],
+            critic_discards=state.get("critic_discards", []),
+        )
         return {
             "overall_confidence": result.overall_confidence,
             "requires_human_review": result.requires_human_review,
@@ -102,6 +113,9 @@ def build_graph(
                 "sub_answers": state["sub_answers"],
                 "overall_confidence": state["overall_confidence"],
                 "disputed_positions": state["disputed_positions"],
+                # .get: a checkpoint paused before ADR-0009 has neither key.
+                "critic_discards": state.get("critic_discards", []),
+                "critic_reprompted": state.get("critic_reprompted", False),
             }
         )
         return {}

@@ -1,6 +1,6 @@
 import pytest
 
-from app.core.schemas import DisputedPosition, SourceCitation, SubAnswer
+from app.core.schemas import CriticDiscard, DisputedPosition, SourceCitation, SubAnswer
 from app.graph.evaluator import Evaluator, EvaluatorError
 
 
@@ -84,5 +84,14 @@ def test_evaluate_respects_a_custom_threshold():
     sub_answers = [_sub_answer(0.9)]
 
     result = evaluator.evaluate(sub_answers, disputed_positions=[])
+
+    assert result.requires_human_review is True
+
+
+def test_evaluate_requires_review_when_the_critic_discarded_a_group_even_with_high_confidence():
+    evaluator = Evaluator()
+    discard = CriticDiscard(topic="um lado so", reason="group needs at least two distinct indices, got [2]")
+
+    result = evaluator.evaluate([_sub_answer(0.95)], disputed_positions=[], critic_discards=[discard])
 
     assert result.requires_human_review is True

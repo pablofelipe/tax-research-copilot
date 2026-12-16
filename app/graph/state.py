@@ -1,6 +1,6 @@
 from typing import TypedDict
 
-from app.core.schemas import DisputedPosition, OutOfScopeResponse, SubAnswer, TaxResearchResponse
+from app.core.schemas import CriticDiscard, DisputedPosition, OutOfScopeResponse, SubAnswer, TaxResearchResponse
 
 
 class GraphState(TypedDict, total=False):
@@ -9,6 +9,8 @@ class GraphState(TypedDict, total=False):
     sub_questions: list[str]
     sub_answers: list[SubAnswer]
     disputed_positions: list[DisputedPosition]
+    critic_discards: list[CriticDiscard]
+    critic_reprompted: bool
     overall_confidence: float
     requires_human_review: bool
     response: TaxResearchResponse | OutOfScopeResponse
