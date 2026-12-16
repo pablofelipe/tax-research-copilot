@@ -40,6 +40,28 @@ Reopen Docker Desktop afterward. If the VM still shows a graceful shutdown with 
 
 **Fix**: there is no data recovery from this — reingest the real source document(s) via `go run ./cmd/ingest ...` and re-pull the Ollama models (`ollama pull llama3.1:8b`, `ollama pull nomic-embed-text`). Nothing here is fabricated data; it is re-derived from the same real, public sources.
 
+The `source_documents` table is created by the ingestion service's own migration, which is not applied automatically; on a fresh volume, apply it before ingesting or the CLI fails with `relation "source_documents" does not exist`:
+
+```bash
+docker compose exec -T postgres psql -U tax_research -d tax_research < services/ingestion/migrations/0001_create_source_documents.sql
+```
+
+## Ingestion fails with `unexpected status 302 ... (redirects to https://www.gov.br/imprensanacional/pt-br)`
+
+**Symptom**: `go run ./cmd/ingest --url https://www.in.gov.br/...` fails at the fetch step with a 302 naming a `gov.br/imprensanacional` target. Every `in.gov.br` URL, the site root included, redirects there.
+
+**Cause**: the DOU host is redirecting all traffic away from its article pages. The fetcher deliberately does not follow redirects: the ingested content must come from the exact URL stored next to its content hash.
+
+**Fix**: retry later. To rebuild a local corpus meanwhile, ingest the real page captured in `services/ingestion/testdata/dou_lc214.html` by serving it locally, then restore the canonical URL on the row:
+
+```bash
+cd services/ingestion/testdata && python -m http.server 8765 --bind 127.0.0.1 &
+cd services/ingestion && go run ./cmd/ingest --url http://127.0.0.1:8765/dou_lc214.html --document-id lc-214-2025
+docker compose exec -T postgres psql -U tax_research -d tax_research -c "UPDATE source_documents SET url = 'https://www.in.gov.br/en/web/dou/-/lei-complementar-n-214-de-16-de-janeiro-de-2025-607430757' WHERE document_id = 'lc-214-2025'"
+```
+
+Stop the local server afterward.
+
 ## `ollama pull` succeeds for the chat model but `/api/embed` returns 404 with "model not found"
 
 **Symptom**: `OllamaEmbeddingClient.embed()` (or a direct `curl` to `/api/embed`) fails even though `ollama list` shows the chat model present.
