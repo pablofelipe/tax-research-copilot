@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"strings"
 	"testing"
 )
 
@@ -52,6 +53,26 @@ func TestCurlFetchSendsABrowserUserAgent(t *testing.T) {
 
 	if receivedUserAgent != browserUserAgent {
 		t.Fatalf("expected User-Agent %q, got %q", browserUserAgent, receivedUserAgent)
+	}
+}
+
+func TestCurlFetchReturnsErrorOnRedirectInsteadOfEmptyBody(t *testing.T) {
+	requireCurl(t)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "https://example.org/moved")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer server.Close()
+
+	fetcher := NewCurlFetcher()
+
+	body, err := fetcher.Fetch(context.Background(), server.URL)
+	if err == nil {
+		t.Fatalf("expected an error for a 302 response, got body %q", body)
+	}
+	if !strings.Contains(err.Error(), "302") || !strings.Contains(err.Error(), "https://example.org/moved") {
+		t.Fatalf("expected error to name the status and redirect target, got: %v", err)
 	}
 }
 
