@@ -98,6 +98,19 @@ def test_ask_records_an_audit_entry_for_a_completed_run():
     assert len(audit.recorded) == 1
 
 
+def test_ask_records_the_critic_reprompt_of_a_completed_run():
+    response = _response("pergunta")
+    graph = FakeGraph(
+        {"query": response.query, "response": response, "critic_reprompted": True, "critic_discards": []}
+    )
+    audit = FakeAuditRepository()
+    client = TestClient(create_app(graph, audit))
+
+    client.post("/ask", json={"query": "pergunta"})
+
+    assert audit.recorded[0].critic_reprompted is True
+
+
 def test_ask_returns_pending_review_status_when_the_graph_pauses():
     interrupt_value = {
         "query": "pergunta sensivel",

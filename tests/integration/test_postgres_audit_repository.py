@@ -6,18 +6,23 @@ import psycopg
 import pytest
 
 from app.adapters.postgres_audit_repository import PostgresAuditRepository
-from app.core.schemas import AuditedCitation, AuditRecord
+from app.core.schemas import AuditedCitation, AuditRecord, CriticDiscard
 
 DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL", "postgres://tax_research:tax_research@localhost:5432/tax_research"
 )
-MIGRATION_PATH = Path(__file__).parents[2] / "migrations" / "0002_create_audit_log.sql"
+MIGRATIONS_DIR = Path(__file__).parents[2] / "migrations"
+MIGRATION_PATHS = [
+    MIGRATIONS_DIR / "0002_create_audit_log.sql",
+    MIGRATIONS_DIR / "0003_add_critic_correction_to_audit_log.sql",
+]
 
 
 @pytest.fixture
 def conn():
     connection = psycopg.connect(DATABASE_URL, autocommit=True)
-    connection.execute(MIGRATION_PATH.read_text())
+    for migration in MIGRATION_PATHS:
+        connection.execute(migration.read_text())
     connection.execute("DELETE FROM audit_log")
     yield connection
     connection.close()
@@ -99,3 +104,37 @@ def test_record_persists_the_human_decision(conn):
     ).fetchone()
 
     assert row[0] == "approved"
+
+
+@pytest.mark.integration
+def test_record_persists_the_critic_reprompt_and_discards(conn):
+    repository = PostgresAuditRepository(conn)
+
+    repository.record(
+        _record(
+            thread_id="t4",
+            critic_reprompted=True,
+            critic_discards=[CriticDiscard(topic=None, reason="second response is not a JSON array")],
+        )
+    )
+
+    row = conn.execute(
+        "SELECT critic_reprompted, critic_discards FROM audit_log WHERE thread_id = 't4'"
+    ).fetchone()
+
+    assert row[0] is True
+    assert row[1] == [{"topic": None, "reason": "second response is not a JSON array"}]
+
+
+@pytest.mark.integration
+def test_record_defaults_to_no_critic_correction(conn):
+    repository = PostgresAuditRepository(conn)
+
+    repository.record(_record(thread_id="t5"))
+
+    row = conn.execute(
+        "SELECT critic_reprompted, critic_discards FROM audit_log WHERE thread_id = 't5'"
+    ).fetchone()
+
+    assert row[0] is False
+    assert row[1] == []

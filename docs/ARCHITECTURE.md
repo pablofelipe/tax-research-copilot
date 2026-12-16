@@ -48,7 +48,7 @@ One PostgreSQL instance (with the `pgvector` extension) serves three purposes, d
 
 1. **LangGraph checkpoints** — state for a paused human-review run, survives a process restart.
 2. **Vector search** (`document_chunks`) — embedded chunks of the indexed corpus, queried by cosine similarity.
-3. **Audit trail** (`audit_log`) — one row per completed run: query, sub-questions, cited documents, confidence, human decision ([ADR-0004](adr/0004-audit-trail-persistence.md)).
+3. **Audit trail** (`audit_log`) — one row per completed run: query, sub-questions, cited documents, confidence, Critic re-prompt and discards, human decision ([ADR-0004](adr/0004-audit-trail-persistence.md), [ADR-0009](adr/0009-critic-malformed-output-reprompt-then-discard.md)).
 
 Ollama serves both the chat model (Llama 3.1 8B) and the embedding model (`nomic-embed-text`) locally, at zero API cost ([ADR-0001](adr/0001-langgraph-orchestration-for-multi-step-tax-research.md), LLM Provider and Retrieval Adapter amendments).
 

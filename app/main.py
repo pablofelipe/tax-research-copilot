@@ -105,6 +105,8 @@ def main(argv: list[str] | None = None) -> int:
                 thread_id=thread_id,
                 query=result.get("query", args.query or ""),
                 response=response,
+                critic_reprompted=result.get("critic_reprompted", False),
+                critic_discards=result.get("critic_discards", []),
                 human_decision=human_decision,
                 clock=lambda: datetime.now(timezone.utc),
             )

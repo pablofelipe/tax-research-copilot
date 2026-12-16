@@ -1,7 +1,13 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 
-from app.core.schemas import AuditedCitation, AuditRecord, OutOfScopeResponse, TaxResearchResponse
+from app.core.schemas import (
+    AuditedCitation,
+    AuditRecord,
+    CriticDiscard,
+    OutOfScopeResponse,
+    TaxResearchResponse,
+)
 
 
 def build_audit_record(
@@ -11,6 +17,8 @@ def build_audit_record(
     response: TaxResearchResponse | OutOfScopeResponse,
     human_decision: str | None,
     clock: Callable[[], datetime],
+    critic_reprompted: bool = False,
+    critic_discards: Sequence[CriticDiscard] = (),
 ) -> AuditRecord:
     if isinstance(response, OutOfScopeResponse):
         return AuditRecord(
@@ -41,5 +49,7 @@ def build_audit_record(
         overall_confidence=response.overall_confidence,
         requires_human_review=response.requires_human_review,
         human_decision=human_decision,
+        critic_reprompted=critic_reprompted,
+        critic_discards=list(critic_discards),
         recorded_at=clock(),
     )

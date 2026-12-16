@@ -2,6 +2,7 @@ from datetime import date, datetime
 
 from app.core.schemas import (
     AuditedCitation,
+    CriticDiscard,
     DisputedPosition,
     OutOfScopeResponse,
     SourceCitation,
@@ -139,3 +140,51 @@ def test_build_audit_record_for_an_out_of_scope_response():
     assert record.citations == []
     assert record.overall_confidence is None
     assert record.requires_human_review is None
+
+
+def _completed_response() -> TaxResearchResponse:
+    return TaxResearchResponse(
+        query="Quando o CBS entra em vigor?",
+        sub_answers=[
+            SubAnswer(
+                sub_question="Quando o CBS entra em vigor?",
+                answer="A partir de 2026.",
+                citations=[_citation()],
+                confidence=0.9,
+            )
+        ],
+        disputed_positions=[],
+        overall_confidence=0.9,
+        requires_human_review=True,
+        human_review_notes=None,
+        generated_at=datetime(2026, 1, 1),
+    )
+
+
+def test_build_audit_record_carries_the_critic_reprompt_and_discards():
+    discard = CriticDiscard(topic="um lado so", reason="group needs at least two distinct indices, got [0]")
+
+    record = build_audit_record(
+        thread_id="t1",
+        query="Quando o CBS entra em vigor?",
+        response=_completed_response(),
+        human_decision="approved",
+        clock=_clock,
+        critic_reprompted=True,
+        critic_discards=[discard],
+    )
+
+    assert record.critic_reprompted is True
+    assert record.critic_discards == [discard]
+
+
+def test_build_audit_record_defaults_to_no_critic_correction():
+    record = build_audit_record(
+        thread_id="t1",
+        query="Quando o CBS entra em vigor?",
+        response=_completed_response(),
+        human_decision=None,
+        clock=_clock,
+    )
+
+    assert (record.critic_reprompted, record.critic_discards) == (False, [])

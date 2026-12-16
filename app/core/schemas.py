@@ -38,6 +38,15 @@ class AuditedCitation(BaseModel):
     content_hash: str
 
 
+class CriticDiscard(BaseModel):
+    """A conflict group the Critic could not use. topic is None when the
+    group itself had no readable topic, or when the whole response was
+    unusable."""
+
+    topic: str | None
+    reason: str
+
+
 class AuditRecord(BaseModel):
     """One row of the audit trail: a reconstructible summary of a
     completed graph run, including an out-of-scope rejection.
@@ -52,6 +61,8 @@ class AuditRecord(BaseModel):
     overall_confidence: float | None = None
     requires_human_review: bool | None = None
     human_decision: str | None = None
+    critic_reprompted: bool = False
+    critic_discards: list[CriticDiscard] = []
     recorded_at: datetime
 
 
@@ -113,15 +124,6 @@ class DisputedPosition(BaseModel):
                 "a DisputedPosition requires at least two conflicting positions"
             )
         return value
-
-
-class CriticDiscard(BaseModel):
-    """A conflict group the Critic could not use. topic is None when the
-    group itself had no readable topic, or when the whole response was
-    unusable."""
-
-    topic: str | None
-    reason: str
 
 
 class TaxResearchResponse(BaseModel):

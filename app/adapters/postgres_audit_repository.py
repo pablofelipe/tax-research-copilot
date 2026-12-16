@@ -20,8 +20,8 @@ class PostgresAuditRepository:
                 INSERT INTO audit_log
                     (thread_id, query, in_scope, sub_questions, citations,
                      disputed_topics, overall_confidence, requires_human_review,
-                     human_decision, recorded_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     human_decision, critic_reprompted, critic_discards, recorded_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     entry.thread_id,
@@ -33,6 +33,8 @@ class PostgresAuditRepository:
                     entry.overall_confidence,
                     entry.requires_human_review,
                     entry.human_decision,
+                    entry.critic_reprompted,
+                    Json([d.model_dump() for d in entry.critic_discards]),
                     entry.recorded_at,
                 ),
             )

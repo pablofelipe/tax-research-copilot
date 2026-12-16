@@ -99,6 +99,8 @@ def create_app(graph: CompiledGraph, audit_repository: AuditRepository) -> FastA
                 thread_id=thread_id,
                 query=result.get("query", request.query),
                 response=response,
+                critic_reprompted=result.get("critic_reprompted", False),
+                critic_discards=result.get("critic_discards", []),
                 human_decision=None,
                 clock=lambda: datetime.now(timezone.utc),
             )
