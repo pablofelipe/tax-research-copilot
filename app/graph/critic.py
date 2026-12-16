@@ -4,7 +4,7 @@ from typing import NamedTuple
 from pydantic import ValidationError
 
 from app.core.ports import LLMPort
-from app.core.schemas import DisputedPosition, SubAnswer
+from app.core.schemas import CriticDiscard, DisputedPosition, SubAnswer
 
 _VERIFY_SYSTEM_INSTRUCTION = (
     "Voce verifica se os trechos citados realmente sustentam a afirmacao "
@@ -19,8 +19,10 @@ _CONFLICT_SYSTEM_INSTRUCTION = (
     "grupos de sub-respostas que discordam sobre o mesmo topico (ex.: texto "
     "de lei vs. parecer de escritorio). Responda com um array JSON de "
     'objetos {"topic": string, "indices": [int, ...], "resolution_note": '
-    "string ou null}, sem texto adicional, sem markdown. Se nao houver "
-    "conflito, responda []."
+    "string ou null}, sem texto adicional, sem markdown. Cada grupo deve "
+    "citar pelo menos dois indices distintos de sub-respostas que discordam "
+    "entre si; um topico com uma unica posicao nao e conflito e nao deve "
+    "aparecer. Se nao houver conflito, responda []."
 )
 
 
@@ -31,6 +33,50 @@ class VerificationResult(NamedTuple):
 
 class CriticError(Exception):
     """Raised when the LLM response cannot be parsed into a verdict."""
+
+
+def validate_conflict_groups(
+    parsed: list, sub_answers: list[SubAnswer]
+) -> tuple[list[DisputedPosition], list[CriticDiscard]]:
+    """Validates each conflict group on its own, so one bad group never
+    takes the valid ones next to it down with it."""
+    disputes: list[DisputedPosition] = []
+    rejections: list[CriticDiscard] = []
+    for group in parsed:
+        topic = group.get("topic") if isinstance(group, dict) else None
+        if not isinstance(topic, str):
+            topic = None
+        reason = _conflict_group_error(group, len(sub_answers))
+        if reason is None:
+            try:
+                disputes.append(
+                    DisputedPosition(
+                        topic=group["topic"],
+                        positions=[sub_answers[i] for i in group["indices"]],
+                        resolution_note=group.get("resolution_note"),
+                    )
+                )
+                continue
+            except ValidationError as exc:
+                reason = f"group does not form a valid disputed position: {exc.errors()[0]['msg']}"
+        rejections.append(CriticDiscard(topic=topic, reason=reason))
+    return disputes, rejections
+
+
+def _conflict_group_error(group: object, sub_answer_count: int) -> str | None:
+    if not isinstance(group, dict) or "topic" not in group or "indices" not in group:
+        return f"group is not an object with topic and indices: {group!r}"
+    indices = group["indices"]
+    if not isinstance(indices, list):
+        return f"indices is not a list: {indices!r}"
+    # bool is a subclass of int, but true/false is never a meaningful index.
+    if any(isinstance(i, bool) or not isinstance(i, int) for i in indices):
+        return f"indices must be integers, got {indices!r}"
+    if any(i < 0 or i >= sub_answer_count for i in indices):
+        return f"indices out of range 0..{sub_answer_count - 1}: {indices!r}"
+    if len(set(indices)) < 2:
+        return f"group needs at least two distinct indices, got {indices!r}"
+    return None
 
 
 class Critic:
@@ -72,25 +118,9 @@ class Critic:
         if not isinstance(parsed, list):
             raise CriticError(f"critic LLM response is not a JSON array: {response!r}")
 
-        disputes: list[DisputedPosition] = []
-        for group in parsed:
-            if not isinstance(group, dict) or "topic" not in group or "indices" not in group:
-                raise CriticError(f"critic LLM conflict group is malformed: {group!r}")
-
-            indices = group["indices"]
-            if any(not isinstance(i, int) or i < 0 or i >= len(sub_answers) for i in indices):
-                raise CriticError(f"critic LLM conflict group has out-of-range indices: {group!r}")
-
-            try:
-                disputes.append(
-                    DisputedPosition(
-                        topic=group["topic"],
-                        positions=[sub_answers[i] for i in indices],
-                        resolution_note=group.get("resolution_note"),
-                    )
-                )
-            except ValidationError as exc:
-                raise CriticError(f"critic LLM conflict group is invalid: {group!r}") from exc
+        disputes, rejections = validate_conflict_groups(parsed, sub_answers)
+        if rejections:
+            raise CriticError(f"critic LLM conflict groups are invalid: {rejections!r}")
 
         return disputes
 

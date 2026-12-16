@@ -1,7 +1,7 @@
 import pytest
 
-from app.core.schemas import SourceCitation, SubAnswer
-from app.graph.critic import Critic, CriticError
+from app.core.schemas import CriticDiscard, SourceCitation, SubAnswer
+from app.graph.critic import Critic, CriticError, validate_conflict_groups
 
 
 def _citation(**overrides) -> SourceCitation:
@@ -33,9 +33,11 @@ class FakeLLM:
     def __init__(self, response: str):
         self.response = response
         self.last_prompt: str | None = None
+        self.last_system_instruction: str | None = None
 
     def generate(self, system_instruction: str, prompt: str) -> str:
         self.last_prompt = prompt
+        self.last_system_instruction = system_instruction
         return self.response
 
 
@@ -125,3 +127,65 @@ def test_detect_conflicts_raises_when_a_group_has_fewer_than_two_indices():
 
     with pytest.raises(CriticError):
         critic.detect_conflicts([_sub_answer(), _sub_answer()])
+
+
+def test_detect_conflicts_raises_when_a_group_repeats_the_same_index():
+    llm = FakeLLM('[{"topic": "x", "indices": [0, 0], "resolution_note": null}]')
+    critic = Critic(llm)
+
+    with pytest.raises(CriticError):
+        critic.detect_conflicts([_sub_answer(), _sub_answer()])
+
+
+def test_conflict_instruction_requires_at_least_two_distinct_indices_per_group():
+    llm = FakeLLM("[]")
+    critic = Critic(llm)
+
+    critic.detect_conflicts([_sub_answer(), _sub_answer()])
+
+    assert "pelo menos dois indices distintos" in llm.last_system_instruction
+
+
+def test_validate_conflict_groups_keeps_valid_groups_next_to_invalid_ones():
+    sub_answers = [_sub_answer(), _sub_answer(), _sub_answer()]
+    parsed = [
+        {"topic": "valido", "indices": [0, 1], "resolution_note": None},
+        {"topic": "um lado so", "indices": [2], "resolution_note": None},
+    ]
+
+    disputes, _ = validate_conflict_groups(parsed, sub_answers)
+
+    assert [d.topic for d in disputes] == ["valido"]
+
+
+@pytest.mark.parametrize(
+    "group, expected_topic",
+    [
+        ({"topic": "um lado so", "indices": [2]}, "um lado so"),
+        ({"topic": "repetido", "indices": [1, 1]}, "repetido"),
+        ({"topic": "fora do intervalo", "indices": [0, 7]}, "fora do intervalo"),
+        ({"topic": "negativo", "indices": [-1, 0]}, "negativo"),
+        ({"topic": "nao inteiro", "indices": [0, "1"]}, "nao inteiro"),
+        ({"topic": "booleano", "indices": [True, 0]}, "booleano"),
+        ({"topic": "indices nao lista", "indices": 3}, "indices nao lista"),
+        ({"indices": [0, 1]}, None),
+        ("nao e objeto", None),
+    ],
+)
+def test_validate_conflict_groups_rejects_invalid_group_with_its_topic(group, expected_topic):
+    sub_answers = [_sub_answer(), _sub_answer(), _sub_answer()]
+
+    disputes, rejections = validate_conflict_groups([group], sub_answers)
+
+    assert disputes == []
+    assert [r.topic for r in rejections] == [expected_topic]
+
+
+def test_validate_conflict_groups_explains_why_a_group_was_rejected():
+    sub_answers = [_sub_answer(), _sub_answer(), _sub_answer()]
+
+    _, rejections = validate_conflict_groups([{"topic": "um lado so", "indices": [2]}], sub_answers)
+
+    assert rejections == [
+        CriticDiscard(topic="um lado so", reason="group needs at least two distinct indices, got [2]")
+    ]

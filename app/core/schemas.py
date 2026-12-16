@@ -115,6 +115,15 @@ class DisputedPosition(BaseModel):
         return value
 
 
+class CriticDiscard(BaseModel):
+    """A conflict group the Critic could not use. topic is None when the
+    group itself had no readable topic, or when the whole response was
+    unusable."""
+
+    topic: str | None
+    reason: str
+
+
 class TaxResearchResponse(BaseModel):
     query: str
     sub_answers: list[SubAnswer]
