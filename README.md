@@ -26,6 +26,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full diagram and comp
 - [ADR-0005](docs/adr/0005-opentelemetry-instrumentation.md) — how graph nodes and the ingestion CLI are traced, and why there's no Python↔Go trace propagation yet.
 - [ADR-0006](docs/adr/0006-ci-scope.md) — what runs in CI, and why the real evaluation harness doesn't.
 - [ADR-0007](docs/adr/0007-hosted-demo-deployment.md) — hosting target, HTTP entry point, hosted LLM provider, and access control for the live demo.
+- [ADR-0008](docs/adr/0008-resilience-recursion-limit-deadlines-retry-classification.md) — the graph's explicit step limit, per-call deadlines for LLM and retrieval calls, and which failures are retried versus surfaced immediately.
 
 ## Getting started
 
